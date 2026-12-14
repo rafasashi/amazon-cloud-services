@@ -37,7 +37,11 @@
 	
 	add_action('wp2e_autoload_amazon-cloud-services',function(){
 		
-		require_once __DIR__ . '/sdk/v3/vendor/autoload.php';
+		// another copy of this plugin may already have registered the SDK
+		if ( ! class_exists( 'Aws\\Sdk' ) ) {
+
+			require_once __DIR__ . '/sdk/v3/vendor/autoload.php';
+		}
 
 		do_action('wp2e_amazon-cloud-services_loaded');
 	});

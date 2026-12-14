@@ -163,7 +163,11 @@ class Amazon_Cloud_Services {
 	 */
 	public function init(){
 		
-		include_once( $this->vendor . 'autoload.php' );
+		// another copy of this plugin may already have registered the SDK
+		if ( ! class_exists( 'Aws\\Sdk' ) ) {
+
+			include_once( $this->vendor . 'autoload.php' );
+		}
 	}
 	
 	/**
