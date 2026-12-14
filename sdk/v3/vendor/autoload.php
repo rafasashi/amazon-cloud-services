@@ -17,6 +17,25 @@ if (PHP_VERSION_ID < 50600) {
     throw new RuntimeException($err);
 }
 
+// TEMP TRACER (amazon-cloud-services): find what loads a second copy of this SDK. Remove once found.
+if (class_exists('ComposerAutoloaderInit68ec0a91945f6d8a2c58b6efab512767', false)) {
+    $acsTrace  = '[' . date('c') . '] SDK double load' . PHP_EOL;
+    $acsTrace .= 'this copy:   ' . __FILE__ . PHP_EOL;
+    $acsTrace .= 'loaded from: ' . (new ReflectionClass('ComposerAutoloaderInit68ec0a91945f6d8a2c58b6efab512767'))->getFileName() . PHP_EOL;
+    $acsTrace .= 'Aws\\Sdk declared: ' . var_export(class_exists('Aws\\Sdk', false), true) . ', resolvable: ' . var_export(class_exists('Aws\\Sdk'), true) . PHP_EOL;
+    $acsTrace .= 'request:     ' . (isset($_SERVER['HTTP_HOST']) ? $_SERVER['HTTP_HOST'] : '') . (isset($_SERVER['REQUEST_URI']) ? $_SERVER['REQUEST_URI'] : '') . PHP_EOL;
+    $acsTrace .= 'filter/hook: ' . (function_exists('current_filter') ? (string) current_filter() : '') . PHP_EOL;
+    foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $acsI => $acsF) {
+        $acsTrace .= '#' . $acsI . ' ' . (isset($acsF['file']) ? $acsF['file'] . ':' . $acsF['line'] : '[internal]') . ' ' . (isset($acsF['class']) ? $acsF['class'] . $acsF['type'] : '') . $acsF['function'] . '()' . PHP_EOL;
+    }
+    @file_put_contents(dirname(dirname(dirname(__DIR__))) . '/trace.log', $acsTrace . PHP_EOL, FILE_APPEND);
+    error_log($acsTrace);
+    if (ini_get('display_errors')) {
+        echo '<pre>' . htmlspecialchars($acsTrace) . '</pre>';
+    }
+    unset($acsTrace, $acsI, $acsF);
+}
+
 require_once __DIR__ . '/composer/autoload_real.php';
 
 return ComposerAutoloaderInit68ec0a91945f6d8a2c58b6efab512767::getLoader();
