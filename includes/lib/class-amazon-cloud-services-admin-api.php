@@ -4,6 +4,8 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 
 class Amazon_Cloud_Services_Admin_API {
 
+	public $parent;
+
 	/**
 	 * Constructor function
 	 */
@@ -460,7 +462,7 @@ class Amazon_Cloud_Services_Admin_API {
 	 * @param  object $post  Post object
 	 * @return void
 	 */
-	public function display_meta_box_field ( $field = array(), $post ) {
+	public function display_meta_box_field ( $field, $post ) {
 
 		if ( ! is_array( $field ) || 0 == count( $field ) ) return;
 

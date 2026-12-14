@@ -1,5 +1,15 @@
 {
     "require": {
-        "aws/aws-sdk-php": "^3.62"
+        "php": ">=8.2",
+        "aws/aws-sdk-php": "^3.300",
+        "guzzlehttp/guzzle": "^7.9",
+        "guzzlehttp/psr7": "^2.7",
+        "guzzlehttp/promises": "^2.0.4"
+    },
+    "config": {
+        "platform": {
+            "php": "8.2.0"
+        },
+        "optimize-autoloader": true
     }
 }

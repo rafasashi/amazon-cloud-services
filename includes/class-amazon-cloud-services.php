@@ -101,6 +101,10 @@ class Amazon_Cloud_Services {
 	
 	public $key;
 	public $secret;
+
+	public $_base;
+	public $vendor;
+	public $admin;
 	 
 	public function __construct ( $file = '', $version = '1.0.0' ) {
 	

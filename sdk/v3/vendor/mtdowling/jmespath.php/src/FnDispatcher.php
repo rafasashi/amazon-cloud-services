@@ -60,12 +60,18 @@ class FnDispatcher
     {
         $this->validate('contains', $args, [['string', 'array'], ['any']]);
         if (is_array($args[0])) {
-            return in_array($args[1], $args[0]);
-        } elseif (is_string($args[1])) {
-            return mb_strpos($args[0], $args[1], 0, 'UTF-8') !== false;
-        } else {
-            return null;
+            foreach ($args[0] as $value) {
+                if (Utils::isEqual($value, $args[1])) {
+                    return true;
+                }
+            }
+
+            return false;
         }
+
+        return is_string($args[1])
+            ? $args[1] === '' || mb_strpos($args[0], $args[1], 0, 'UTF-8') !== false
+            : false;
     }
 
     private function fn_ends_with(array $args)
@@ -100,26 +106,29 @@ class FnDispatcher
         $fn = function ($a, $b, $i) use ($args) {
             return $i ? ($a . $args[0] . $b) : $b;
         };
-        return $this->reduce('join:0', $args[1], ['string'], $fn);
+        return $args[1] ? $this->reduce('join:0', $args[1], ['string'], $fn) : '';
     }
 
     private function fn_keys(array $args)
     {
         $this->validate('keys', $args, [['object']]);
-        return array_keys((array) $args[0]);
+        return array_keys($args[0]);
     }
 
     private function fn_length(array $args)
     {
-        $this->validate('length', $args, [['string', 'array', 'object']]);
-        return is_string($args[0]) ? mb_strlen($args[0], 'UTF-8') : count((array) $args[0]);
+        $this->validateArity('length', count($args), 1);
+        $this->validateType('length:0', $args[0], ['string', 'array', 'object']);
+        return Utils::type($args[0]) === 'string'
+            ? mb_strlen((string) $args[0], 'UTF-8')
+            : count($args[0] instanceof \Countable ? $args[0] : (array) $args[0]);
     }
 
     private function fn_max(array $args)
     {
         $this->validate('max', $args, [['array']]);
-        $fn = function ($a, $b) {
-            return $a >= $b ? $a : $b;
+        $fn = function ($a, $b, $i) {
+            return $i && self::compareValues($a, $b) >= 0 ? $a : $b;
         };
         return $this->reduce('max:0', $args[0], ['number', 'string'], $fn);
     }
@@ -128,10 +137,17 @@ class FnDispatcher
     {
         $this->validate('max_by', $args, [['array'], ['expression']]);
         $expr = $this->wrapExpression('max_by:1', $args[1], ['number', 'string']);
-        $fn = function ($carry, $item, $index) use ($expr) {
-            return $index
-                ? ($expr($carry) >= $expr($item) ? $carry : $item)
-                : $item;
+        $carryKey = null;
+        $fn = function ($carry, $item, $index) use ($expr, &$carryKey) {
+            $itemKey = $expr($item);
+            if ($index) {
+                $this->validateSeq('max_by:0', ['number', 'string'], $carryKey, $itemKey);
+                if (self::compareValues($carryKey, $itemKey) >= 0) {
+                    return $carry;
+                }
+            }
+            $carryKey = $itemKey;
+            return $item;
         };
         return $this->reduce('max_by:1', $args[0], ['any'], $fn);
     }
@@ -140,7 +156,7 @@ class FnDispatcher
     {
         $this->validate('min', $args, [['array']]);
         $fn = function ($a, $b, $i) {
-            return $i && $a <= $b ? $a : $b;
+            return $i && self::compareValues($a, $b) <= 0 ? $a : $b;
         };
         return $this->reduce('min:0', $args[0], ['number', 'string'], $fn);
     }
@@ -149,9 +165,17 @@ class FnDispatcher
     {
         $this->validate('min_by', $args, [['array'], ['expression']]);
         $expr = $this->wrapExpression('min_by:1', $args[1], ['number', 'string']);
-        $i = -1;
-        $fn = function ($a, $b) use ($expr, &$i) {
-            return ++$i ? ($expr($a) <= $expr($b) ? $a : $b) : $b;
+        $carryKey = null;
+        $fn = function ($carry, $item, $index) use ($expr, &$carryKey) {
+            $itemKey = $expr($item);
+            if ($index) {
+                $this->validateSeq('min_by:0', ['number', 'string'], $carryKey, $itemKey);
+                if (self::compareValues($carryKey, $itemKey) <= 0) {
+                    return $carry;
+                }
+            }
+            $carryKey = $itemKey;
+            return $item;
         };
         return $this->reduce('min_by:1', $args[0], ['any'], $fn);
     }
@@ -161,11 +185,9 @@ class FnDispatcher
         $this->validate('reverse', $args, [['array', 'string']]);
         if (is_array($args[0])) {
             return array_reverse($args[0]);
-        } elseif (is_string($args[0])) {
-            return strrev($args[0]);
-        } else {
-            throw new \RuntimeException('Cannot reverse provided argument');
         }
+
+        return implode('', array_reverse(mb_str_split((string) $args[0], 1, 'UTF-8')));
     }
 
     private function fn_sum(array $args)
@@ -174,16 +196,19 @@ class FnDispatcher
         $fn = function ($a, $b) {
             return Utils::add($a, $b);
         };
-        return $this->reduce('sum:0', $args[0], ['number'], $fn);
+        return $args[0] ? $this->reduce('sum:0', $args[0], ['number'], $fn) : 0;
     }
 
     private function fn_sort(array $args)
     {
         $this->validate('sort', $args, [['array']]);
         $valid = ['string', 'number'];
+        if (count($args[0]) === 1) {
+            $this->validateSeq('sort:0', $valid, $args[0][0], $args[0][0]);
+        }
         return Utils::stableSort($args[0], function ($a, $b) use ($valid) {
             $this->validateSeq('sort:0', $valid, $a, $b);
-            return strnatcmp($a, $b);
+            return self::compareValues($a, $b);
         });
     }
 
@@ -192,13 +217,17 @@ class FnDispatcher
         $this->validate('sort_by', $args, [['array'], ['expression']]);
         $expr = $args[1];
         $valid = ['string', 'number'];
+        if (count($args[0]) === 1) {
+            $key = $expr($args[0][0]);
+            $this->validateSeq('sort_by:0', $valid, $key, $key);
+        }
         return Utils::stableSort(
             $args[0],
             function ($a, $b) use ($expr, $valid) {
                 $va = $expr($a);
                 $vb = $expr($b);
                 $this->validateSeq('sort_by:0', $valid, $va, $vb);
-                return strnatcmp($va, $vb);
+                return self::compareValues($va, $vb);
             }
         );
     }
@@ -224,32 +253,120 @@ class FnDispatcher
             return $v;
         } elseif (is_object($v)
             && !($v instanceof \JsonSerializable)
+            && !($v instanceof \ArrayAccess && $v instanceof \Countable)
             && method_exists($v, '__toString')
         ) {
             return (string) $v;
         }
 
-        return json_encode($v);
+        return json_encode(self::listed($v));
+    }
+
+    /**
+     * json_encode() would write an array-like object's properties. Values
+     * that hold no such object are returned as they are, not copied.
+     */
+    private static function listed($value, &$changed = false)
+    {
+        $changed = false;
+
+        if ($value instanceof \JsonSerializable) {
+            return $value;
+        } elseif (is_array($value)) {
+            $elements = $value;
+        } elseif ($value instanceof \stdClass) {
+            $elements = get_object_vars($value);
+        } elseif ($value instanceof \ArrayAccess && $value instanceof \Countable) {
+            $elements = Utils::toArray($value);
+            $changed = true;
+        } else {
+            return $value;
+        }
+
+        $listed = [];
+        foreach ($elements as $key => $element) {
+            if (is_array($element) || is_object($element)) {
+                $result = self::listed($element, $elementChanged);
+                if ($elementChanged) {
+                    $listed[$key] = $result;
+                }
+            }
+        }
+
+        if ($listed !== []) {
+            // Assigning to a referenced element would change the caller's value.
+            $copy = [];
+            foreach ($elements as $key => $element) {
+                $copy[$key] = array_key_exists($key, $listed) ? $listed[$key] : $element;
+            }
+            $elements = $copy;
+            $changed = true;
+        }
+
+        if (!$changed) {
+            return $value;
+        }
+
+        return $value instanceof \stdClass ? (object) $elements : $elements;
     }
 
     private function fn_to_number(array $args)
     {
         $this->validateArity('to_number', count($args), 1);
         $value = $args[0];
-        $type = Utils::type($value);
-        if ($type == 'number') {
+
+        if (Utils::type($value) == 'number') {
             return $value;
-        } elseif ($type == 'string' && is_numeric($value)) {
-            return mb_strpos($value, '.', 0, 'UTF-8') ? (float) $value : (int) $value;
-        } else {
+        }
+
+        if (!is_string($value)) {
             return null;
         }
+
+        return $this->parseJsonNumber($value);
+    }
+
+    /**
+     * Parses a string conforming to the JSON number grammar (RFC 8259) into
+     * an int when exactly representable, otherwise a float. Returns null for
+     * non-conforming or non-finite input.
+     */
+    private function parseJsonNumber($value)
+    {
+        if (!preg_match('/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/D', $value)) {
+            return null;
+        }
+
+        if (preg_match('/^-?(?:0|[1-9][0-9]*)$/D', $value)) {
+            return $this->parseJsonInteger($value);
+        }
+
+        $number = (float) $value;
+
+        return is_finite($number) ? $number : null;
+    }
+
+    private function parseJsonInteger($value)
+    {
+        $negative = $value[0] === '-';
+        $digits = $negative ? substr($value, 1) : $value;
+        $limit = $negative ? substr((string) PHP_INT_MIN, 1) : (string) PHP_INT_MAX;
+
+        if (strlen($digits) < strlen($limit)
+            || (strlen($digits) === strlen($limit) && strcmp($digits, $limit) <= 0)
+        ) {
+            return (int) $value;
+        }
+
+        $number = (float) $value;
+
+        return is_finite($number) ? $number : null;
     }
 
     private function fn_values(array $args)
     {
         $this->validate('values', $args, [['array', 'object']]);
-        return array_values((array) $args[0]);
+        return array_values($args[0]);
     }
 
     private function fn_merge(array $args)
@@ -260,7 +377,13 @@ class FnDispatcher
             );
         }
 
-        return call_user_func_array('array_replace', $args);
+        $arrays = [];
+        foreach ($args as $index => $arg) {
+            $this->validateType("merge:{$index}", $arg, ['array', 'object']);
+            $arrays[] = Utils::toArray($arg);
+        }
+
+        return call_user_func_array('array_replace', $arrays);
     }
 
     private function fn_to_array(array $args)
@@ -272,7 +395,7 @@ class FnDispatcher
 
     private function fn_map(array $args)
     {
-        $this->validate('map', $args, [['expression'], ['any']]);
+        $this->validate('map', $args, [['expression'], ['array']]);
         $result = [];
         foreach ($args[1] as $a) {
             $result[] = $args[0]($a);
@@ -302,7 +425,7 @@ class FnDispatcher
         }
     }
 
-    private function validate($from, $args, $types = [])
+    private function validate($from, array &$args, $types = [])
     {
         $this->validateArity($from, count($args), count($types));
         foreach ($args as $index => $value) {
@@ -310,6 +433,12 @@ class FnDispatcher
                 continue;
             }
             $this->validateType("{$from}:{$index}", $value, $types[$index]);
+            if (is_object($value)
+                && $types[$index][0] != 'any'
+                && (Utils::isArray($value) || Utils::isObject($value))
+            ) {
+                $args[$index] = Utils::toArray($value);
+            }
         }
     }
 
@@ -317,7 +446,7 @@ class FnDispatcher
     {
         if ($types[0] == 'any'
             || in_array(Utils::type($value), $types)
-            || ($value === [] && in_array('object', $types))
+            || (in_array('object', $types) && Utils::isObject($value))
         ) {
             return;
         }
@@ -355,6 +484,21 @@ class FnDispatcher
     }
 
     /**
+     * Compares two values of the same JMESPath type.
+     *
+     * @param mixed $a Value A
+     * @param mixed $b Value B
+     *
+     * @return int Negative if $a < $b, zero if equal, positive if $a > $b.
+     */
+    private static function compareValues($a, $b)
+    {
+        return Utils::type($a) === 'string'
+            ? strcmp((string) $a, (string) $b)
+            : ($a <=> $b);
+    }
+
+    /**
      * Reduces and validates an array of values to a single value using a fn.
      *
      * @param string   $from   String of function:argument_position
@@ -370,9 +514,7 @@ class FnDispatcher
         return array_reduce(
             $values,
             function ($carry, $item) use ($from, $types, $reduce, &$i) {
-                if (++$i > 0) {
-                    $this->validateSeq($from, $types, $carry, $item);
-                }
+                $this->validateSeq($from, $types, ++$i > 0 ? $carry : $item, $item);
                 return $reduce($carry, $item, $i);
             }
         );

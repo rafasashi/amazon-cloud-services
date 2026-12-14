@@ -22,9 +22,11 @@ class Utils
     public static function isTruthy($value)
     {
         if (!$value) {
-            return $value === 0 || $value === '0';
+            return $value === 0 || $value === 0.0 || $value === '0';
         } elseif ($value instanceof \stdClass) {
             return (bool) get_object_vars($value);
+        } elseif ($value instanceof \Countable && $value instanceof \ArrayAccess) {
+            return count($value) != 0;
         } else {
             return true;
         }
@@ -46,8 +48,7 @@ class Utils
             if (empty($arg)) {
                 return 'array';
             }
-            reset($arg);
-            return key($arg) === 0 ? 'array' : 'object';
+            return self::firstKey($arg) === 0 ? 'array' : 'object';
         } elseif ($arg instanceof \stdClass) {
             return 'object';
         } elseif ($arg instanceof \Closure) {
@@ -58,12 +59,18 @@ class Utils
             return count($arg) == 0 || $arg->offsetExists(0)
                 ? 'array'
                 : 'object';
-        } elseif (method_exists($arg, '__toString')) {
-            return 'string';
+        } elseif (is_object($arg)) {
+            if (method_exists($arg, '__toString')) {
+                return 'string';
+            }
+
+            throw new \InvalidArgumentException(
+                'Unable to determine JMESPath type from ' . get_class($arg)
+            );
         }
 
         throw new \InvalidArgumentException(
-            'Unable to determine JMESPath type from ' . get_class($arg)
+            'Unable to determine JMESPath type from ' . gettype($arg)
         );
     }
 
@@ -77,7 +84,7 @@ class Utils
     public static function isObject($value)
     {
         if (is_array($value)) {
-            return !$value || array_keys($value)[0] !== 0;
+            return !$value || self::firstKey($value) !== 0;
         }
 
         // Handle array-like values. Must be empty or offset 0 does not exist
@@ -96,7 +103,7 @@ class Utils
     public static function isArray($value)
     {
         if (is_array($value)) {
-            return !$value || array_keys($value)[0] === 0;
+            return !$value || self::firstKey($value) === 0;
         }
 
         // Handle array-like values. Must be empty or offset 0 exists.
@@ -105,8 +112,47 @@ class Utils
             : false;
     }
 
+    private static function firstKey(array $array)
+    {
+        foreach ($array as $key => $value) {
+            return $key;
+        }
+
+        return null;
+    }
+
     /**
-     * JSON aware value comparison function.
+     * Gets the elements of a JMESPath array or object as a PHP array.
+     * Array-like values are read through their iterator, because casting
+     * them gives their properties rather than their elements.
+     *
+     * @param mixed $value Array, stdClass or traversable array-like value
+     *
+     * @return array
+     * @throws \InvalidArgumentException when the elements cannot be listed.
+     */
+    public static function toArray($value)
+    {
+        if (is_array($value)) {
+            return $value;
+        } elseif ($value instanceof \stdClass) {
+            return (array) $value;
+        } elseif ($value instanceof \Traversable) {
+            return iterator_to_array($value);
+        }
+
+        throw new \InvalidArgumentException(
+            'Unable to list the elements of '
+            . (is_object($value) ? get_class($value) : gettype($value))
+            . '. Array-like objects must be Traversable'
+        );
+    }
+
+    /**
+     * JSON-semantic equality: one number type, structural comparison for arrays
+     * and objects, and no object key-order sensitivity.
+     * Empty arrays and empty objects compare equal because PHP cannot represent
+     * that distinction after associative JSON decoding.
      *
      * @param mixed $a First value to compare
      * @param mixed $b Second value to compare
@@ -115,15 +161,42 @@ class Utils
      */
     public static function isEqual($a, $b)
     {
-        if ($a === $b) {
-            return true;
-        } elseif ($a instanceof \stdClass) {
-            return self::isEqual((array) $a, $b);
-        } elseif ($b instanceof \stdClass) {
-            return self::isEqual($a, (array) $b);
-        } else {
-            return false;
+        $typeA = self::type($a);
+        $typeB = self::type($b);
+
+        if ($typeA !== $typeB) {
+            return ($typeA === 'array' || $typeA === 'object')
+                && ($typeB === 'array' || $typeB === 'object')
+                && !self::isTruthy($a)
+                && !self::isTruthy($b);
         }
+
+        if ($typeA === 'number') {
+            return $a == $b;
+        }
+
+        if ($typeA === 'array' || $typeA === 'object') {
+            if (!is_array($a)) {
+                $a = self::toArray($a);
+            }
+            if (!is_array($b)) {
+                $b = self::toArray($b);
+            }
+
+            if (count($a) !== count($b)) {
+                return false;
+            }
+
+            foreach ($a as $key => $value) {
+                if (!array_key_exists($key, $b) || !self::isEqual($value, $b[$key])) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $a === $b;
     }
 
     /**
@@ -160,7 +233,7 @@ class Utils
      * @param callable $sortFn Callable used to sort values
      *
      * @return array Returns the sorted array
-     * @link http://en.wikipedia.org/wiki/Schwartzian_transform
+     * @link https://en.wikipedia.org/wiki/Schwartzian_transform
      */
     public static function stableSort(array $data, callable $sortFn)
     {
@@ -192,7 +265,7 @@ class Utils
      */
     public static function slice($value, $start = null, $stop = null, $step = 1)
     {
-        if (!is_array($value) && !is_string($value)) {
+        if (!is_string($value) && !self::isArray($value)) {
             throw new \InvalidArgumentException('Expects string or array');
         }
 
@@ -239,7 +312,10 @@ class Utils
     private static function sliceIndices($subject, $start, $stop, $step)
     {
         $type = gettype($subject);
-        $len = $type == 'string' ? mb_strlen($subject, 'UTF-8') : count($subject);
+        if ($type == 'string') {
+            $subject = mb_str_split($subject, 1, 'UTF-8');
+        }
+        $len = count($subject);
         list($start, $stop, $step) = self::adjustSlice($len, $start, $stop, $step);
 
         $result = [];
